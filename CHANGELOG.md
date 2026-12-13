@@ -7,8 +7,13 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-13
+
 ### Added
 
-- Add structured read-scope audit logging for Kysely, with standard and detailed modes.
-- Add primary-key discovery for PostgreSQL, PGlite, MySQL, and SQLite.
-- Add optional OpenTelemetry trace IDs to detailed audit events.
+- Add read-scope auditing through `createAudit().wrapDialect()`. Record returned keys, infer candidate scope from supported query predicates, and flag unresolved scope and opaque reads.
+- Aggregate observations in 15-minute UTC windows by default and flush the final window with `audit.close()`.
+- Add detailed events for individual executions and stream observations, with execution IDs and optional OpenTelemetry trace correlation.
+- Support integer and string keys, native UUID keys on PostgreSQL and PGlite, and hyphenated, hex, and ShortUUID text formats. Record ASCII bounds for returned ShortUUIDs.
+- Discover single-column primary keys with `discoverAuditTables()` on PostgreSQL, PGlite, MySQL, and SQLite 3.37 or later.
+- Write newline-delimited JSON audit events by default and support independent callbacks for event delivery and error reporting.

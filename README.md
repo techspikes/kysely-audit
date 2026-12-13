@@ -6,9 +6,6 @@
 [![neostandard javascript style](https://img.shields.io/badge/code_style-neostandard-brightgreen?style=flat)](https://github.com/neostandard/neostandard)
 [![npm version](https://img.shields.io/npm/v/%40techspikes/kysely-audit?style=flat)](https://www.npmjs.com/package/@techspikes/kysely-audit)
 
-> [!WARNING]
-> This package is experimental. Its API and audit log format may change.
-
 kysely-audit helps application operations teams quickly assess which records may have been exposed in a data breach and make a preliminary disclosure. Incident investigation teams and security specialists should use other tools alongside kysely-audit to verify which records were actually exposed and prepare the final report.
 
 Agile teams can also use kysely-audit as a quality gate to catch and fix unauditable queries before release, making auditability a team habit and becoming **Auditable by Design**.
@@ -17,15 +14,16 @@ Agile teams can also use kysely-audit as a quality gate to catch and fix unaudit
 
 | Plugin version | Node.js version | Kysely version |
 | -------------- | --------------- | -------------- |
-| `0.1.0` | `24.x`, `26.x` | `>=0.29.8 <0.30.0` |
+| `1.0.0` | `24.22.3+` in 24.x or `26.13.1+` in 26.x | `>=0.29.8 <0.30.0` |
 
+The documented API and audit log format follow Semantic Versioning.
 Works with common Kysely dialects. Audit logging is integration-tested with PGlite.
 
 ## Benchmark
 
 These sample results compare a primary-key lookup in PGlite with and without auditing. Use them as a reference when choosing an audit mode. Results vary by workload and runtime.
 
-| Configuration | Queries/s | p50 (ms) | p99 (ms) | Throughput vs. no audit | Audit log (bytes) |
+| Configuration | Queries/s | p50 (ms) | p99 (ms) | Throughput | Audit log (bytes) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Unwrapped | 4,095 | 0.189 | 0.478 | 100.0% | 0 |
 | Standard | 3,816 | 0.213 | 0.496 | 93.2% | 121 |
