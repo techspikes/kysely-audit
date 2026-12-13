@@ -25,16 +25,19 @@ Works with common Kysely dialects. Audit logging is integration-tested with PGli
 
 These sample results compare a primary-key lookup in PGlite with and without auditing. Use them as a reference when choosing an audit mode. Results vary by workload and runtime.
 
-| Configuration | Queries/s | p50 (ms) | p99 (ms) | vs. no audit | Audit log (bytes) |
+| Configuration | Queries/s | p50 (ms) | p99 (ms) | Throughput vs. no audit | Audit log (bytes) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Unwrapped | 4,663 | 0.166 | 0.354 | 100.0% | 0 |
-| Standard | 4,202 | 0.190 | 0.478 | 90.1% | 121 |
-| Detailed | 3,980 | 0.207 | 0.483 | 85.3% | 229,315 |
+| Unwrapped | 4,095 | 0.189 | 0.478 | 100.0% | 0 |
+| Standard | 3,816 | 0.213 | 0.496 | 93.2% | 121 |
+| Detailed | 3,569 | 0.234 | 0.499 | 87.2% | 230,272 |
 
-Values are arithmetic means across three benchmark runs on Node.js v24.22.3.
-Audit log size includes UTF-8 JSON lines for all 1,600 queries per run (100
-warmup and 1,500 timed), including the standard mode's final flush. Standard
-mode took 0.257 ms on average to close and flush.
+Values are arithmetic means across three runs on Node.js v24.22.3 on Linux x64
+with an AMD Ryzen Z1 Extreme. Each run reports the median throughput and latency
+across three rounds of 500 timed queries per configuration. Relative throughput
+uses the mean queries/s. Audit log size counts UTF-8 JSON lines written to
+`/dev/null` for all 1,600 queries per run (100 warmup and 1,500 timed), including
+the final standard-mode flush. Standard mode took 0.259 ms on average to close
+and flush.
 
 Run `npm run benchmark` to measure the same workload in your environment.
 
