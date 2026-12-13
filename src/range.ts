@@ -2,11 +2,15 @@ import type {
   AuditInterval, AuditRange, Interval, TableConfig, UuidFormat,
 } from './types.ts'
 
-export type Predicate =
+type Ids = { kind: 'ids'; ids: readonly string[] }
+type Intervals = { kind: 'intervals'; intervals: readonly Interval<bigint>[] }
+
+export type KnownPredicate =
   | { kind: 'all' }
-  | { kind: 'unknown' }
-  | { kind: 'ids'; ids: readonly string[] }
-  | { kind: 'intervals'; intervals: readonly Interval<bigint>[] }
+  | Ids
+  | Intervals
+
+export type Predicate = KnownPredicate | { kind: 'unknown' }
 
 export const all = { kind: 'all' } as const
 export const unknown = { kind: 'unknown' } as const
@@ -93,7 +97,7 @@ function valid ({ from, to }: IntegerInterval): boolean {
   return from === null || to === null || from <= to
 }
 
-export function integerRanges (intervals: IntegerInterval[]): Predicate {
+export function integerRanges (intervals: IntegerInterval[]): KnownPredicate {
   const sorted = intervals.filter(valid).sort((a, b) => compareLower(a.from, b.from))
   const merged: IntegerInterval[] = []
 
@@ -112,7 +116,7 @@ export function integerRanges (intervals: IntegerInterval[]): Predicate {
     : { kind: 'intervals', intervals: merged }
 }
 
-function intersectIntervals (left: readonly IntegerInterval[], right: readonly IntegerInterval[]): Predicate {
+function intersectIntervals (left: readonly IntegerInterval[], right: readonly IntegerInterval[]): Intervals {
   const intervals: IntegerInterval[] = []
   let i = 0
   let j = 0
@@ -136,33 +140,39 @@ function intersectIntervals (left: readonly IntegerInterval[], right: readonly I
   return { kind: 'intervals', intervals }
 }
 
+// Both operands describe the same configured table. String keys use ID sets.
+// Integer and UUID keys use intervals.
 export function intersect (a: Predicate, b: Predicate): Predicate {
   if (a.kind === 'all' || a.kind === 'unknown') { return b.kind === 'all' ? a : b }
 
   if (b.kind === 'all' || b.kind === 'unknown') { return a }
 
-  if (a.kind === 'intervals' && b.kind === 'intervals') { return intersectIntervals(a.intervals, b.intervals) }
-
-  if (a.kind === 'ids' && b.kind === 'ids') {
-    const allowed = new Set(b.ids)
+  if (a.kind === 'ids') {
+    const allowed = new Set((b as Ids).ids)
 
     return { kind: 'ids', ids: a.ids.filter(id => allowed.has(id)) }
   }
 
-  return unknown
+  return intersectIntervals(a.intervals, (b as Intervals).intervals)
 }
 
+export function union (a: KnownPredicate, b: KnownPredicate): KnownPredicate
+export function union (a: Predicate, b: Predicate): Predicate
 export function union (a: Predicate, b: Predicate): Predicate {
   if (a.kind === 'all' || b.kind === 'all') { return all }
 
-  if (a.kind === 'intervals' && b.kind === 'intervals') { return integerRanges([...a.intervals, ...b.intervals]) }
+  if (a.kind === 'unknown' || b.kind === 'unknown') {
+    return unknown
+  }
 
-  if (a.kind === 'ids' && b.kind === 'ids') { return { kind: 'ids', ids: [...new Set([...a.ids, ...b.ids])] } }
+  if (a.kind === 'ids') {
+    return { kind: 'ids', ids: [...new Set([...a.ids, ...(b as Ids).ids])] }
+  }
 
-  return unknown
+  return integerRanges([...a.intervals, ...(b as Intervals).intervals])
 }
 
-export function unionBounds (current: Predicate | null, next: Predicate): Predicate {
+export function unionBounds (current: KnownPredicate | null, next: KnownPredicate): KnownPredicate {
   if (next.kind !== 'intervals' || (current && current.kind !== 'intervals')) {
     return current ? union(current, next) : next
   }
@@ -201,9 +211,8 @@ function serializeInterval ({ from, to }: IntegerInterval, key: KeyFormat): Audi
     : [from === null ? null : formatBound(from, key), to === null ? null : formatBound(to, key)]
 }
 
-export function serialize (range: Predicate, key: KeyFormat): AuditRange | undefined {
+export function serialize (range: KnownPredicate, key: KeyFormat): AuditRange {
   switch (range.kind) {
-    case 'unknown': return undefined
     case 'all': return range
     case 'ids': return range.ids.length === 0 ? { kind: 'empty' } : range
     case 'intervals':
@@ -213,11 +222,10 @@ export function serialize (range: Predicate, key: KeyFormat): AuditRange | undef
   }
 }
 
-export function rangeSize (range: Predicate): number {
+export function rangeSize (range: KnownPredicate): number {
   switch (range.kind) {
     case 'ids': return range.ids.length
     case 'intervals': return range.intervals.length
-    case 'all':
-    case 'unknown': return 0
+    case 'all': return 0
   }
 }

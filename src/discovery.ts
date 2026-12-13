@@ -9,11 +9,12 @@ import type { DiscoverAuditOptions, TableConfig, TableIdentity } from './types.t
 type TableName<DB> = Extract<keyof DB, string> | `${string}.${Extract<keyof DB, string>}`
 
 type CatalogRow = {
-  column_name: string | null
+  column_name: string
   data_type: string | null
 }
 
 type SqliteCatalogRow = CatalogRow & {
+  data_type: string
   strict_table: number | bigint
   not_null: number | bigint | null
   has_primary_key_index: number | bigint
@@ -40,7 +41,7 @@ function typedColumn (dataType: string | null, integer: ReadonlySet<string>, str
 }
 
 function keyColumns (rows: CatalogRow[], keyType: (row: CatalogRow) => KeyType | undefined): KeyColumn[] {
-  return rows.flatMap(row => row.column_name === null ? [] : [{ name: row.column_name, type: keyType(row) }])
+  return rows.map(row => ({ name: row.column_name, type: keyType(row) }))
 }
 
 async function postgresKeys ({ schema, table }: TableIdentity, db: QueryExecutorProvider): Promise<KeyColumn[]> {
@@ -106,17 +107,15 @@ async function sqliteKeys ({ schema, table }: TableIdentity, db: QueryExecutorPr
     order by attribute.pk
   `.execute(db)
 
-  return rows.flatMap(row => {
-    if (row.column_name === null) { return [] }
-
-    const dataType = row.data_type?.trim().toUpperCase() ?? ''
+  return rows.map(row => {
+    const dataType = row.data_type.trim().toUpperCase()
     const rowId = dataType === 'INTEGER' && Number(row.has_primary_key_index) === 0
     let type: KeyType | undefined = undefined
 
     // Ordinary SQLite columns with integer affinity can still store non-integer values.
     if (rowId || (Number(row.strict_table) === 1 && (dataType === 'INTEGER' || dataType === 'INT'))) { type = 'integer' } else if (/\b(?:CHAR|CHARACTER|VARCHAR|NCHAR|NVARCHAR|CLOB|TEXT)\b/.test(dataType)) { type = 'string' }
 
-    return [{ name: row.column_name, type, nullable: !rowId && Number(row.not_null) !== 1 }]
+    return { name: row.column_name, type, nullable: !rowId && Number(row.not_null) !== 1 }
   })
 }
 

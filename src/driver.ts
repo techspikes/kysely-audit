@@ -11,7 +11,8 @@ export type Observe = (query: CompiledQuery) => (observation: Observation) => vo
 function wrapDriver (driver: Driver, observe: Observe): Driver {
   const wrapped = new WeakMap<DatabaseConnection, DatabaseConnection>()
   const originals = new WeakMap<DatabaseConnection, DatabaseConnection>()
-  const unwrap = (connection: DatabaseConnection) => originals.get(connection) ?? connection
+  // Kysely returns connections acquired from this driver to its own driver methods.
+  const unwrap = (connection: DatabaseConnection) => originals.get(connection)!
 
   function wrapConnection (connection: DatabaseConnection): DatabaseConnection {
     const existing = wrapped.get(connection)

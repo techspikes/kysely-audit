@@ -108,24 +108,26 @@ function matchesQualifier (source: Source, qualifier: TableNode): boolean {
 
 type KeyReference = 'key' | 'ambiguous' | 'other'
 
-function keyReference (node: OperationNode, source: Source, key: string, sources: readonly Source[]): KeyReference {
-  let qualifier: TableNode | undefined = undefined
-  let name: string | undefined = undefined
+function columnName (node: OperationNode): string | undefined {
+  const column = ReferenceNode.is(node) ? node.column : node
 
-  if (ReferenceNode.is(node) && ColumnNode.is(node.column)) {
-    qualifier = node.table
-    name = node.column.column.name
-  } else if (ColumnNode.is(node)) {
-    name = node.column.name
+  return ColumnNode.is(column) ? column.column.name : undefined
+}
+
+function keyReference (node: OperationNode, source: Source, key: string, sources: readonly Source[]): KeyReference {
+  if (columnName(node) !== key) {
+    return 'other'
   }
 
-  if (name !== key) { return 'other' }
+  const qualifier = ReferenceNode.is(node) ? node.table : undefined
 
-  if (!qualifier) { return sources.length === 1 ? 'key' : 'ambiguous' }
+  if (qualifier && !matchesQualifier(source, qualifier)) {
+    return 'other'
+  }
 
-  if (!matchesQualifier(source, qualifier)) { return 'other' }
+  const candidates = qualifier ? sources.filter(candidate => matchesQualifier(candidate, qualifier)) : sources
 
-  return sources.filter(candidate => matchesQualifier(candidate, qualifier)).length === 1 ? 'key' : 'ambiguous'
+  return candidates.length === 1 ? 'key' : 'ambiguous'
 }
 
 function projectedKeys (query: SelectQueryNode, source: Source, table: TableConfig, sources: readonly Source[]): string[] {
@@ -145,9 +147,9 @@ function projectedKeys (query: SelectQueryNode, source: Source, table: TableConf
 
   for (const { selection } of selections) {
     const expression = AliasNode.is(selection) ? selection.node : selection
-    let name: string | undefined = undefined
-
-    if (AliasNode.is(selection) && IdentifierNode.is(selection.alias)) { name = selection.alias.name } else if (ReferenceNode.is(selection) && ColumnNode.is(selection.column)) { name = selection.column.column.name } else if (ColumnNode.is(selection)) { name = selection.column.name }
+    const name = AliasNode.is(selection) && IdentifierNode.is(selection.alias)
+      ? selection.alias.name
+      : columnName(selection)
 
     // An unknown label or wildcard may overwrite a known output key.
     if (name === undefined) { return [] }

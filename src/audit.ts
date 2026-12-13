@@ -11,7 +11,7 @@ import {
   hasShortUuidFormat, isUuidFormat, normalizeId, rangeSize, serialize,
   union, unionBounds,
 } from './range.ts'
-import type { Predicate } from './range.ts'
+import type { KnownPredicate } from './range.ts'
 import type {
   AuditEvent, AuditOptions, TableConfig, ReturnedBounds, TableSummary,
 } from './types.ts'
@@ -35,9 +35,13 @@ function loadOtel (): OtelApi | undefined {
 }
 
 function activeTraceId (otel: OtelApi | undefined): string | null {
-  const span = otel?.trace.getActiveSpan()?.spanContext()
+  if (!otel) {
+    return null
+  }
 
-  return span && otel?.isSpanContextValid(span) ? span.traceId : null
+  const span = otel.trace.getActiveSpan()?.spanContext()
+
+  return span && otel.isSpanContextValid(span) ? span.traceId : null
 }
 
 function tableIdentifier ({ table, schema }: TableConfig): string {
@@ -50,7 +54,7 @@ function tableIdentifier ({ table, schema }: TableConfig): string {
 type ObservedScope = {
   ids: Set<string> | null
   returnedBounds: ReturnedBounds | null
-  predicate: Predicate | null
+  predicate: KnownPredicate | null
   unresolved: boolean
   overflow: boolean
 }
@@ -153,7 +157,7 @@ function resolveScopes (plan: QueryPlan, rows: readonly unknown[], limit: number
 type Accumulator = {
   ids: Set<string>
   returnedBounds: ReturnedBounds | null
-  predicate: Predicate | null
+  predicate: KnownPredicate | null
   returnedRows: number
   unresolvedObservations: number
   failedExecutions: number
@@ -296,6 +300,16 @@ export function createAudit ({
     completion.then(() => pending.delete(completion))
   }
 
+  function attempt<T> (operation: () => T, fallback: T): T {
+    try {
+      return operation()
+    } catch (error) {
+      track(report(error))
+
+      return fallback
+    }
+  }
+
   function dispatch (event: AuditEvent): void {
     try {
       const result = writeAuditEvent(event)
@@ -354,7 +368,7 @@ export function createAudit ({
     const failedUnresolved = plan.unresolved && observation.status === 'failed'
     const countTables = observation.rows !== undefined || observation.status === 'failed' || observation.first
 
-    if (!countUnresolved && !failedUnresolved && (!countTables || plan.tables.length === 0)) {
+    if (!countTables || (!countUnresolved && !failedUnresolved && plan.tables.length === 0)) {
       return
     }
 
@@ -379,10 +393,6 @@ export function createAudit ({
 
     if (failedUnresolved) {
       frame.unresolvedQueryFailures++
-    }
-
-    if (!countTables) {
-      return
     }
 
     const counts = observationCounts(observation)
@@ -420,14 +430,7 @@ export function createAudit ({
       return () => {}
     }
 
-    let plan: QueryPlan | undefined = undefined
-
-    try {
-      plan = analyze(query.query, tables, comparisons)
-    } catch (error) {
-      track(report(error))
-      plan = { tables: [], unresolved: true }
-    }
+    const plan = attempt(() => analyze(query.query, tables, comparisons), { tables: [], unresolved: true })
 
     if (!plan.unresolved && plan.tables.length === 0) {
       return () => {}
@@ -436,13 +439,7 @@ export function createAudit ({
     const startedAt = Date.now()
     const executionId = mode === 'detailed' ? randomUUID() : ''
 
-    let traceId: string | null = null
-
-    try {
-      traceId = activeTraceId(otel)
-    } catch (error) {
-      track(report(error))
-    }
+    const traceId = attempt(() => activeTraceId(otel), null)
 
     return observation => {
       if (closing) {
