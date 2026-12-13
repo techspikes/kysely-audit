@@ -1,6 +1,6 @@
 {
   "name": "@techspikes/kysely-audit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Read-scope audit logging for Kysely",
   "author": "knzbr <87257088+knzbr@users.noreply.github.com>",
   "license": "MIT",

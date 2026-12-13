@@ -14,7 +14,7 @@ Agile teams can also use kysely-audit as a quality gate to catch and fix unaudit
 
 | Plugin version | Node.js version | Kysely version |
 | -------------- | --------------- | -------------- |
-| `1.0.0` | `24.22.3+` in 24.x or `26.13.1+` in 26.x | `>=0.29.8 <0.30.0` |
+| `1.0.0`–`1.0.1` | `24.22.3+` in 24.x or `26.13.1+` in 26.x | `>=0.29.8 <0.30.0` |
 
 The documented API and audit log format follow Semantic Versioning.
 Works with common Kysely dialects. Audit logging is integration-tested with PGlite.
