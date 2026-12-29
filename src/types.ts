@@ -1,3 +1,5 @@
+import type { Kysely } from 'kysely'
+
 export type UuidFormat = 'standard' | 'hex' | 'short'
 
 type TableFields = {
@@ -19,6 +21,26 @@ export type DiscoverAuditOptions = Readonly<{
 }>
 
 export type TableIdentity = Readonly<{ table: string; schema?: string }>
+
+export type KeyType = 'integer' | 'string' | 'native-uuid'
+export type KeyColumn = { name: string; type: KeyType | undefined; nullable?: boolean }
+
+export type CatalogRow = {
+  column_name: string
+  data_type: string | null
+  is_nullable?: boolean
+}
+
+export type Catalog<Column> = <DB>(table: TableIdentity, db: Kysely<DB>) => Promise<Column[]>
+
+export type CatalogTypeRules = {
+  integer: ReadonlySet<string>
+  text: ReadonlySet<string>
+  nativeUuid?: string
+}
+
+export type ComparisonRules = { exactIntegerComparisons: boolean; nativeUuidComparisons: boolean }
+
 export type Interval<T = string> = Readonly<{ from: T | null; to: T | null }>
 export type AuditInterval = readonly [value: string] | readonly [from: string | null, to: string | null]
 export type ReturnedBounds = readonly [min: string, max: string]

@@ -3,18 +3,19 @@ import { writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import type { Dialect } from 'kysely'
 import { MysqlDialect, PGliteDialect, PostgresDialect } from 'kysely'
+import { mysqlComparisons } from './dialects/mysql.ts'
+import { pgliteComparisons } from './dialects/pglite.ts'
+import { postgresComparisons } from './dialects/postgres.ts'
 import { wrapDialect } from './driver.ts'
 import type { Observation, Observe } from './driver.ts'
-import { analyze } from './query.ts'
-import type { QueryPlan } from './query.ts'
+import { analyzeQuery } from './kysely/index.ts'
+import type { QueryPlan } from './kysely/index.ts'
 import {
   hasShortUuidFormat, isUuidFormat, normalizeId, rangeSize, serialize,
   union, unionBounds,
 } from './range.ts'
 import type { KnownPredicate } from './range.ts'
-import type {
-  AuditEvent, AuditOptions, TableConfig, ReturnedBounds, TableSummary,
-} from './types.ts'
+import type { AuditEvent, AuditOptions, ComparisonRules, TableConfig, ReturnedBounds, TableSummary } from './types.ts'
 
 const windowLength = 15 * 60 * 1000
 const rangeLimit = 10_000
@@ -30,7 +31,9 @@ function loadOtel (): OtelApi | undefined {
   try {
     return require('@opentelemetry/api') as OtelApi
   } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND')) { throw error }
+    if (!(error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND')) {
+      throw error
+    }
   }
 }
 
@@ -85,7 +88,9 @@ function resolveScopes (plan: QueryPlan, rows: readonly unknown[], limit: number
           let invalidShortId = false
 
           for (const column of columns) {
-            if (!Object.hasOwn(record, column)) { continue }
+            if (!Object.hasOwn(record, column)) {
+              continue
+            }
 
             const value = record[column]
 
@@ -134,7 +139,9 @@ function resolveScopes (plan: QueryPlan, rows: readonly unknown[], limit: number
           }
         }
 
-        if (observed) { scope.ids = ids }
+        if (observed) {
+          scope.ids = ids
+        }
       }
 
       if (fallback) {
@@ -180,7 +187,11 @@ function addScope (summary: Accumulator, scope: ObservedScope): void {
     const idLimit = rangeLimit - (summary.predicate ? rangeSize(summary.predicate) : 0)
 
     for (const id of scope.ids) {
-      if (summary.ids.size < idLimit || summary.ids.has(id)) { summary.ids.add(id) } else { overflow = true }
+      if (summary.ids.size < idLimit || summary.ids.has(id)) {
+        summary.ids.add(id)
+      } else {
+        overflow = true
+      }
     }
   }
 
@@ -271,6 +282,22 @@ function writeAuditEventToStdout (event: AuditEvent): void {
 
 function reportAuditErrorToStderr (): void {
   writeFileSync(2, '{"level":"error","message":"Audit logging failed"}\n')
+}
+
+function comparisonsFor (dialect: Dialect): ComparisonRules {
+  if (dialect instanceof MysqlDialect) {
+    return mysqlComparisons
+  }
+
+  if (dialect instanceof PostgresDialect) {
+    return postgresComparisons
+  }
+
+  if (dialect instanceof PGliteDialect) {
+    return pgliteComparisons
+  }
+
+  return { exactIntegerComparisons: true, nativeUuidComparisons: false }
 }
 
 export function createAudit ({
@@ -425,12 +452,12 @@ export function createAudit ({
     }
   }
 
-  const observeFor = (comparisons: Parameters<typeof analyze>[2]): Observe => query => {
+  const observeFor = (comparisons: ComparisonRules): Observe => query => {
     if (closing) {
       return () => {}
     }
 
-    const plan = attempt(() => analyze(query.query, tables, comparisons), { tables: [], unresolved: true })
+    const plan = attempt(() => analyzeQuery(query, tables, comparisons), { tables: [], unresolved: true })
 
     if (!plan.unresolved && plan.tables.length === 0) {
       return () => {}
@@ -493,11 +520,7 @@ export function createAudit ({
 
   return {
     wrapDialect (dialect) {
-      return wrapDialect(dialect, observeFor({
-        // MySQL can compare BIGINT parameters through a floating-point conversion.
-        exactIntegerComparisons: !(dialect instanceof MysqlDialect),
-        nativeUuidComparisons: dialect instanceof PostgresDialect || dialect instanceof PGliteDialect,
-      }))
+      return wrapDialect(dialect, observeFor(comparisonsFor(dialect)))
     },
     close () {
       if (!closing) {

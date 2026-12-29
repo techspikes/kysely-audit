@@ -60,13 +60,21 @@ export function normalizeId (value: unknown, keyType: TableConfig['keyType'], uu
     return normalizeUuid(value, keyType === 'native-uuid')
   }
 
-  if (keyType === 'string') { return typeof value === 'string' ? value : undefined }
+  if (keyType === 'string') {
+    return typeof value === 'string' ? value : undefined
+  }
 
-  if (typeof value === 'bigint') { return value.toString() }
+  if (typeof value === 'bigint') {
+    return value.toString()
+  }
 
-  if (typeof value === 'number' && Number.isSafeInteger(value)) { return value.toString() }
+  if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    return value.toString()
+  }
 
-  if (typeof value === 'string' && /^[+-]?\d+$/.test(value)) { return BigInt(value).toString() }
+  if (typeof value === 'string' && /^[+-]?\d+$/.test(value)) {
+    return BigInt(value).toString()
+  }
 
   return undefined
 }
@@ -78,17 +86,25 @@ export function orderedKeyValue (id: string, keyType: Exclude<TableConfig['keyTy
 type IntegerInterval = Interval<bigint>
 
 function compareLower (a: bigint | null, b: bigint | null): number {
-  if (a === b) { return 0 }
+  if (a === b) {
+    return 0
+  }
 
-  if (a === null) { return -1 }
+  if (a === null) {
+    return -1
+  }
 
-  if (b === null) { return 1 }
+  if (b === null) {
+    return 1
+  }
 
   return a < b ? -1 : 1
 }
 
 function compareUpper (a: bigint | null, b: bigint | null): number {
-  if (a === null || b === null) { return -compareLower(a, b) }
+  if (a === null || b === null) {
+    return -compareLower(a, b)
+  }
 
   return compareLower(a, b)
 }
@@ -130,11 +146,17 @@ function intersectIntervals (left: readonly IntegerInterval[], right: readonly I
       to: endOrder <= 0 ? a.to : b.to,
     }
 
-    if (valid(intersection)) { intervals.push(intersection) }
+    if (valid(intersection)) {
+      intervals.push(intersection)
+    }
 
-    if (endOrder <= 0) { i++ }
+    if (endOrder <= 0) {
+      i++
+    }
 
-    if (endOrder >= 0) { j++ }
+    if (endOrder >= 0) {
+      j++
+    }
   }
 
   return { kind: 'intervals', intervals }
@@ -143,9 +165,13 @@ function intersectIntervals (left: readonly IntegerInterval[], right: readonly I
 // Both operands describe the same configured table. String keys use ID sets.
 // Integer and UUID keys use intervals.
 export function intersect (a: Predicate, b: Predicate): Predicate {
-  if (a.kind === 'all' || a.kind === 'unknown') { return b.kind === 'all' ? a : b }
+  if (a.kind === 'all' || a.kind === 'unknown') {
+    return b.kind === 'all' ? a : b
+  }
 
-  if (b.kind === 'all' || b.kind === 'unknown') { return a }
+  if (b.kind === 'all' || b.kind === 'unknown') {
+    return a
+  }
 
   if (a.kind === 'ids') {
     const allowed = new Set((b as Ids).ids)
@@ -159,7 +185,9 @@ export function intersect (a: Predicate, b: Predicate): Predicate {
 export function union (a: KnownPredicate, b: KnownPredicate): KnownPredicate
 export function union (a: Predicate, b: Predicate): Predicate
 export function union (a: Predicate, b: Predicate): Predicate {
-  if (a.kind === 'all' || b.kind === 'all') { return all }
+  if (a.kind === 'all' || b.kind === 'all') {
+    return all
+  }
 
   if (a.kind === 'unknown' || b.kind === 'unknown') {
     return unknown
@@ -213,8 +241,10 @@ function serializeInterval ({ from, to }: IntegerInterval, key: KeyFormat): Audi
 
 export function serialize (range: KnownPredicate, key: KeyFormat): AuditRange {
   switch (range.kind) {
-    case 'all': return range
-    case 'ids': return range.ids.length === 0 ? { kind: 'empty' } : range
+    case 'all':
+      return range
+    case 'ids':
+      return range.ids.length === 0 ? { kind: 'empty' } : range
     case 'intervals':
       return range.intervals.length === 0
         ? { kind: 'empty' }
@@ -224,8 +254,11 @@ export function serialize (range: KnownPredicate, key: KeyFormat): AuditRange {
 
 export function rangeSize (range: KnownPredicate): number {
   switch (range.kind) {
-    case 'ids': return range.ids.length
-    case 'intervals': return range.intervals.length
-    case 'all': return 0
+    case 'ids':
+      return range.ids.length
+    case 'intervals':
+      return range.intervals.length
+    case 'all':
+      return 0
   }
 }

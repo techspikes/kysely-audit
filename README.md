@@ -17,7 +17,7 @@ Agile teams can also use kysely-audit as a quality gate to catch and fix unaudit
 | `1.0.0`–`1.0.1` | `24.22.3+` in 24.x or `26.13.1+` in 26.x | `>=0.29.8 <0.30.0` |
 
 The documented API and audit log format follow Semantic Versioning.
-Works with common Kysely dialects. Audit logging is integration-tested with PGlite.
+Audit logging is integration-tested with in-memory PGlite and SQLite. SQL Server tests use Kysely's SQL Server query compiler and a test driver.
 
 ## Benchmark
 
@@ -93,7 +93,7 @@ try {
 
 Choose one unique, non-null key column per table. Use the table, schema, and column names that appear in the compiled Kysely queries. If a table needs a schema qualifier, use it in both the audit configuration and the queries. When a query uses an unqualified name that matches a schema-qualified audit entry, the audit records the range for that candidate as unresolved. Set `exactStringEquality: true` to infer string keys from `WHERE` predicates only when the database collation uses the same string equality as JavaScript.
 
-Use `keyType: 'native-uuid'` for PostgreSQL and PGlite native `uuid` columns. Use `keyType: 'uuid'` for UUIDs stored as text, including UUIDv7. Text UUID keys accept the following formats.
+Use `keyType: 'native-uuid'` for PostgreSQL and PGlite `uuid` columns and SQL Server `uniqueidentifier` columns. Use `keyType: 'uuid'` for UUIDs stored as text, including UUIDv7. Text UUID keys accept the following formats.
 
 | `uuidFormat` | Stored format |
 | --- | --- |
@@ -101,7 +101,7 @@ Use `keyType: 'native-uuid'` for PostgreSQL and PGlite native `uuid` columns. Us
 | `hex` | Lowercase UUID in 32 hexadecimal characters |
 | `short` | Fixed-width 22-character Base58 ShortUUID |
 
-Native UUID predicate inference follows the database's UUID ordering. Predicate inference for stored `standard` or `hex` text assumes bytewise comparison, such as PostgreSQL's `COLLATE "C"` or SQLite's `COLLATE BINARY`. Use the stored format for text query bounds. A noncanonical text literal may contribute an unresolved observation. For `short`, the audit calculates `bounds` from returned IDs using its own ASCII order. This calculation works with any database collation.
+Native UUID predicate inference is available on PostgreSQL and PGlite. On SQL Server, the audit records returned `uniqueidentifier` keys in `ids`. If resolving the scope requires inferring a `uniqueidentifier` comparison from the query, the audit records `miss`. Predicate inference for stored `standard` or `hex` text assumes bytewise comparison, such as PostgreSQL's `COLLATE "C"` or SQLite's `COLLATE BINARY`. Use the stored format for text query bounds. A noncanonical text literal may contribute an unresolved observation. For `short`, the audit calculates `bounds` from returned IDs using its own ASCII order. This calculation works with any database collation.
 
 ```ts
 const tables = [
@@ -113,6 +113,27 @@ const tables = [
 ```
 
 Omit `mode` to use `standard`, which reduces log volume by aggregating observations in 15-minute windows. Set `mode: 'detailed'` to record individual executions and stream chunks. The named modes make the output behavior explicit in configuration and control whether events include per-execution metadata.
+
+### SQL Server
+
+Install `tedious` and `tarn` for Kysely's `MssqlDialect`. Pass your connection and pool settings as `mssqlConfig` and use the same schema qualification in your queries and audit configuration. [Kysely's SQL Server setup](https://kysely.dev/docs/getting-started)
+
+```ts
+import { Kysely, MssqlDialect } from 'kysely'
+import { createAudit } from '@techspikes/kysely-audit'
+
+interface Database {
+  'dbo.accounts': { id: string; name: string }
+}
+
+const audit = createAudit({
+  tables: [{ schema: 'dbo', table: 'accounts', key: 'id', keyType: 'native-uuid' }],
+})
+
+const db = new Kysely<Database>({
+  dialect: audit.wrapDialect(new MssqlDialect(mssqlConfig)),
+})
+```
 
 ### Customize structured logging with Pino
 
@@ -158,7 +179,7 @@ const db = new Kysely<Database>({
 
 Run discovery after creating the schema and before enabling auditing. The catalog connection resolves unqualified names using its own search path or default database. Use the same name resolution settings as the application. The caller owns the catalog connection and is responsible for closing it.
 
-Discovery supports PostgreSQL, PGlite, MySQL, and SQLite 3.37 or later. It identifies native PostgreSQL and PGlite UUID keys as `native-uuid`. Initialization fails if a table has no primary key or if its primary key is composite, nullable, or an unsupported type. On SQLite, discovery supports integer keys backed by an `INTEGER PRIMARY KEY` rowid alias or an integer column in a `STRICT` table. To infer string keys from equality predicates, explicitly set `exactStringEquality` on the generated configuration.
+Discovery supports PostgreSQL, PGlite, MySQL, SQL Server, and SQLite 3.37 or later. It identifies native PostgreSQL and PGlite `uuid` keys and SQL Server `uniqueidentifier` keys as `native-uuid`. Initialization fails if a table has no primary key or if its primary key is composite, nullable, or an unsupported type. SQL Server discovery uses the catalog user's name resolution and permissions. On SQLite, discovery supports integer keys backed by an `INTEGER PRIMARY KEY` rowid alias or an integer column in a `STRICT` table. To infer string keys from equality predicates, explicitly set `exactStringEquality` on the generated configuration.
 
 Discovery treats text primary keys as UUIDs in `standard` (hyphenated) format by default. Pass `{ uuidFormat: 'short' }` or `{ uuidFormat: 'hex' }` as the third argument to use a different UUID format for all text keys discovered in that call. For ordinary text keys, set `keyType: 'string'` on the table configuration passed to `createAudit()`. Integer and native UUID keys are classified by their SQL types.
 

@@ -43,14 +43,17 @@ const shortMax = '1ckw6bnAFZkQjVX4sbpJiq'
 const shortOutside = '1ckw6bnAFZkQjVX4sbpJjd'
 
 async function fixture (t: TestContext, mode: AuditOptions['mode'] = 'detailed') {
-  const events: AuditEvent[] = []
-  const audit = createAudit({ mode, tables, writeAuditEvent: event => { events.push(event) } })
   const pglite = new PGlite()
+  const events: AuditEvent[] = []
+
+  const audit = createAudit({ mode, tables, writeAuditEvent: event => { events.push(event) } })
   const db = new Kysely<Database>({ dialect: audit.wrapDialect(new PGliteDialect({ pglite })) })
+
   t.after(async () => {
     await db.destroy()
     await audit.close()
   })
+
   await pglite.exec(`
     create table users (id bigint primary key, name text not null);
     create table orders (id bigint primary key, user_id bigint not null);
@@ -101,6 +104,7 @@ const intervals = (...bounds: AuditInterval[]) => ({
   kind: 'spans',
   spans: bounds.map(([from, to]) => from === to ? [from] : [from, to]),
 })
+
 const all = { kind: 'all' }
 const unknown = 1
 
@@ -109,7 +113,6 @@ test('Returned keys and joins', async t => {
 
   const users = () => db.selectFrom('users')
   const joined = () => db.selectFrom('users as u').innerJoin('orders as o', 'o.user_id', 'u.id')
-
   const left = () => db.selectFrom('users as u').leftJoin('orders as o', join =>
     join.onRef('o.user_id', '=', 'u.id').on('o.id', 'in', [10, 20]).on('u.id', '=', 1))
 
@@ -125,14 +128,12 @@ test('Returned keys and joins', async t => {
 
   await t.test('records the sole source key from an alias-qualified wildcard', async () => {
     const rows = await db.selectFrom('audit_demo.things as t').selectAll('t').execute()
-
     assert.deepEqual(rows, [{ id: 42 }])
     assert.deepEqual(events.at(-1)!.tables, [{ table: 'audit_demo.things', ids: ['42'], rows: 1 }])
   })
 
   await t.test('records the sole source key from a schema-qualified wildcard', async () => {
     const rows = await db.selectFrom('audit_demo.things').selectAll('audit_demo.things').execute()
-
     assert.deepEqual(rows, [{ id: 42 }])
     assert.deepEqual(events.at(-1)!.tables, [{ table: 'audit_demo.things', ids: ['42'], rows: 1 }])
   })
@@ -142,6 +143,7 @@ test('Returned keys and joins', async t => {
       SelectQueryNode.createFrom([TableNode.createWithSchema('audit_demo', 'literal_keys')]),
       [SelectionNode.create(ColumnNode.create('source.id'))]
     )
+
     const result = await db.executeQuery(db.getExecutor().compileQuery(query, createQueryId()))
 
     assert.deepEqual(result.rows, [{ 'source.id': 44 }])
@@ -247,28 +249,24 @@ test('Predicate scope inference', async t => {
 
   await t.test('records predicate scope for a zero-column projection', async () => {
     const rows = await db.selectFrom('users').where('id', '=', 1).execute()
-
     assert.deepEqual(rows, [{}])
     assert.deepEqual(events.at(-1)!.tables, [{ table: 'users', pred: intervals(['1', '1']), rows: 1 }])
   })
 
   await t.test('reverses comparisons with a key on the right-hand side', async () => {
     const rows = await users().where(eb => eb(eb.val<IntegerId>(2), '>', eb.ref('users.id'))).execute()
-
     assert.deepEqual(rows, [{ name: 'Alice' }])
     assert.deepEqual(scope(events.at(-1)!, 'users', 'predicate'), intervals([null, '1']))
   })
 
   await t.test('leaves an unsupported right-hand key comparison unresolved', async () => {
     const rows = await users().where(eb => eb(eb.val<IntegerId>(1), '!=', eb.ref('users.id'))).orderBy('users.id').execute()
-
     assert.deepEqual(rows, [{ name: 'Bob' }, { name: 'Carol' }])
     assert.deepEqual(events.at(-1)!.tables, [{ table: 'users', miss: 1, rows: 2 }])
   })
 
   await t.test('leaves the scope unresolved when a function is applied to the key', async () => {
     const rows = await users().where(eb => eb(eb.fn<number>('abs', ['users.id']), '=', 2)).execute()
-
     assert.deepEqual(rows, [{ name: 'Bob' }])
     assert.deepEqual(events.at(-1)!.tables, [{ table: 'users', miss: 1, rows: 1 }])
   })
@@ -310,6 +308,7 @@ test('Predicate scope inference', async t => {
       eb.and([eb('id', '>', 0), eb.between('id', 1, 2)]),
       eb('id', '=', 9007199254740993n),
     ])).execute()
+
     assert.deepEqual(scope(events.at(-1)!, 'users'), intervals(['1', '2'], ['9007199254740993', '9007199254740993']))
   })
 
@@ -320,13 +319,11 @@ test('Predicate scope inference', async t => {
 
   await t.test('preserves the greatest upper bound of overlapping intervals', async () => {
     await users().where(eb => eb.or([eb.between('users.id', 1, 2), eb.between('users.id', 2, 4)])).execute()
-
     assert.deepEqual(scope(events.at(-1)!, 'users', 'predicate'), intervals(['1', '4']))
   })
 
   await t.test('reports all candidates for complementary intervals', async () => {
     await users().where(eb => eb.or([eb('users.id', '<', 2), eb('users.id', '>=', 2)])).execute()
-
     assert.deepEqual(scope(events.at(-1)!, 'users', 'predicate'), all)
   })
 
@@ -358,20 +355,17 @@ test('Predicate scope inference', async t => {
 
   await t.test('reports empty scope when string predicates are disjoint', async () => {
     const rows = await accounts().where('code', '=', '001').where('code', '=', 'a').execute()
-
     assert.deepEqual(rows, [])
     assert.deepEqual(scope(events.at(-1)!, 'accounts', 'predicate'), { kind: 'empty' })
   })
 
   await t.test('deduplicates overlapping string candidates', async () => {
     await accounts().where(eb => eb.or([eb('code', '=', '001'), eb('code', 'in', ['001', 'a'])])).execute()
-
     assert.deepEqual(scope(events.at(-1)!, 'accounts', 'predicate'), { kind: 'ids', ids: ['001', 'a'] })
   })
 
   await t.test('leaves string ordering unresolved when only exact equality is enabled', async () => {
     const rows = await db.selectFrom('accounts').select('note').where('code', '>', '001').execute()
-
     assert.deepEqual(rows, [{ note: 'test' }])
     assert.deepEqual(events.at(-1)!.tables, [{ table: 'accounts', miss: 1, rows: 1 }])
   })
@@ -405,21 +399,18 @@ test('UUID keys', async t => {
 
     await t.test('normalizes upper-case UUID input without braces', async () => {
       const rows = await select().where('id', '=', early.toUpperCase()).execute()
-
       assert.deepEqual(rows, [{ label: 'early' }])
       assert.deepEqual(scope(events.at(-1)!, 'uuid_items', 'predicate'), intervals([early, early]))
     })
 
     await t.test('records a failed observation and preserves the database error for a malformed UUID', async () => {
       await assert.rejects(select().where('id', '=', 'not-a-uuid').execute(), { code: '22P02' })
-
       assert.deepEqual(events.at(-1)!.tables, [{ table: 'uuid_items', fails: 1 }])
       assert.equal(events.at(-1)!.run?.status, 'failed')
     })
 
     await t.test('leaves scope unresolved when a native UUID parameter is NULL', async () => {
       const rows = await select().where(eb => eb('id', '=', eb.val<string | null>(null).$castTo<string>())).execute()
-
       assert.deepEqual(rows, [])
       assert.deepEqual(events.at(-1)!.tables, [{ table: 'uuid_items', miss: 1 }])
     })
@@ -458,7 +449,6 @@ test('UUID keys', async t => {
 
   await t.test('Hex text UUID predicates', async t => {
     const hex = (id: string) => id.replaceAll('-', '')
-
     const select = () => db.selectFrom('uuid_hex_items').select('label')
 
     await t.test('discovers a text primary key with the requested hex format', async () => {
@@ -499,9 +489,12 @@ test('UUID keys', async t => {
         rows: 2,
         bounds: [shortMin, shortMax],
       })
+
       assert.deepEqual((await select().orderBy('id').execute()).map(row => row.id), [shortMin, shortMax])
+
       const caseFoldedOrder = await select().orderBy(eb => eb.fn('lower', ['id'])).execute()
       assert.deepEqual(caseFoldedOrder.map(row => row.id), [shortMax, shortMin])
+
       assert.deepEqual(events.at(-1)!.tables![0].bounds, [shortMin, shortMax])
     })
 
@@ -571,7 +564,6 @@ test('Reads during writes', async t => {
 
   await t.test('records the table in RETURNING without attributing its returned keys', async () => {
     const rows = await db.updateTable('users').set({ name: 'Alice' }).where('id', '=', 1).returning('id').execute()
-
     assert.deepEqual(rows, [{ id: 1 }])
     assert.deepEqual(events.at(-1)!.tables, [{ table: 'users', miss: 1, rows: 1 }])
   })
@@ -607,15 +599,19 @@ test('Query execution and transactions', async t => {
   await t.test('records distinct runs for separate executions of the same compiled query', async () => {
     const count = events.length
     const compiled = db.selectFrom('users').select('id').where('id', '=', 1).compile()
+
     assert.equal(events.length, count)
+
     await db.executeQuery(compiled)
     await db.executeQuery(compiled)
+
     assert.notEqual(events.at(-2)!.run!.id, events.at(-1)!.run!.id)
     assert.equal(events.length, count + 2)
   })
 
   await t.test('records a query under a savepoint and delegates the rollback', async () => {
     const transaction = await db.startTransaction().execute()
+
     try {
       const saved = await transaction.savepoint('audit_check').execute()
       assert.deepEqual(await saved.selectFrom('users').select('id').where('id', '=', 1).execute(), [{ id: 1 }])
@@ -629,6 +625,7 @@ test('Query execution and transactions', async t => {
 
   await t.test('removes a released savepoint from the database transaction', async () => {
     const transaction = await db.startTransaction().execute()
+
     try {
       const saved = await transaction.savepoint('before_insert').execute()
       await saved.releaseSavepoint('before_insert').execute()
@@ -650,11 +647,13 @@ test('Query execution and transactions', async t => {
 
 test('summarizes returned keys, inferred scopes, and opaque executions in one standard window', async t => {
   const { audit, db, events } = await fixture(t, 'standard')
+
   t.mock.method(Date, 'now', () => Date.UTC(2026, 0, 1, 12, 1))
 
   await db.selectFrom('users').select('id').where('id', '=', 2).execute()
   await db.selectFrom('users').select('name').where('id', 'in', [1, 5]).execute()
   await db.selectFrom('users').select('name').where('id', '=', 9007199254740993n).execute()
+
   const uuidTables = ['uuid_items', 'uuid_text_items'] as const
 
   async function observeUuidReads (table: typeof uuidTables[number]) {
@@ -677,18 +676,21 @@ test('summarizes returned keys, inferred scopes, and opaque executions in one st
   assert.equal(events[0].run, undefined)
   assert.equal(events[0].opaque, 2)
   assert.equal(events[0].fails, 1)
+
   assert.deepEqual(events[0].tables![0], {
     table: 'users',
     ids: ['2'],
     pred: { kind: 'spans', spans: [['1', '9007199254740993']] },
     rows: 3,
   })
+
   assert.deepEqual(events[0].tables!.slice(1, -1), uuidTables.map(table => ({
     table,
     ids: [next],
     pred: { kind: 'spans', spans: [[early, after]] },
     rows: 5,
   })))
+
   assert.deepEqual(events[0].tables!.at(-1), {
     table: 'short_uuid_items',
     ids: [shortMax, shortMin],

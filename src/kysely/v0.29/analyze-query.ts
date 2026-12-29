@@ -3,10 +3,10 @@ import {
   OrNode, ParensNode, PrimitiveValueListNode, ReferenceNode, SelectQueryNode,
   TableNode, ValueListNode, ValueNode,
 } from 'kysely'
-import type { OperationNode } from 'kysely'
-import { all, integerRanges, intersect, maxUuid, normalizeId, orderedKeyValue, union, unknown } from './range.ts'
-import type { Predicate } from './range.ts'
-import type { TableConfig } from './types.ts'
+import type { CompiledQuery, OperationNode } from 'kysely'
+import { all, integerRanges, intersect, maxUuid, normalizeId, orderedKeyValue, union, unknown } from '../../range.ts'
+import type { Predicate } from '../../range.ts'
+import type { ComparisonRules, TableConfig } from '../../types.ts'
 
 type Source = {
   table: TableNode
@@ -24,7 +24,6 @@ type TableRules = {
 }
 
 export type QueryPlan = { tables: readonly TableRules[]; unresolved: boolean }
-type ComparisonRules = { exactIntegerComparisons: boolean; nativeUuidComparisons: boolean }
 
 function isNode (value: unknown): value is OperationNode {
   return typeof value === 'object' && value !== null && 'kind' in value && typeof value.kind === 'string'
@@ -32,12 +31,20 @@ function isNode (value: unknown): value is OperationNode {
 
 function * children (node: OperationNode): Iterable<OperationNode> {
   // Value payloads are application data, even if a parameter resembles an AST node.
-  if (ValueNode.is(node) || PrimitiveValueListNode.is(node)) { return }
+  if (ValueNode.is(node) || PrimitiveValueListNode.is(node)) {
+    return
+  }
 
   for (const [name, value] of Object.entries(node)) {
-    if (name === 'with') { continue }
+    if (name === 'with') {
+      continue
+    }
 
-    if (isNode(value)) { yield value } else if (Array.isArray(value)) { yield * value.filter(isNode) }
+    if (isNode(value)) {
+      yield value
+    } else if (Array.isArray(value)) {
+      yield * value.filter(isNode)
+    }
   }
 }
 
@@ -55,14 +62,22 @@ function inspectTree (root: OperationNode): { tables: Set<TableNode>; opaque: bo
   let selects = 0
 
   function visit (node: OperationNode, ctes: ReadonlySet<string>): void {
-    if (node.kind === 'RawNode') { opaque = true }
+    if (node.kind === 'RawNode') {
+      opaque = true
+    }
 
-    if (SelectQueryNode.is(node)) { selects++ }
+    if (SelectQueryNode.is(node)) {
+      selects++
+    }
 
-    if (ReferenceNode.is(node)) { return }
+    if (ReferenceNode.is(node)) {
+      return
+    }
 
     if (TableNode.is(node)) {
-      if (node.table.schema || !ctes.has(nameOf(node))) { tables.add(node) }
+      if (node.table.schema || !ctes.has(nameOf(node))) {
+        tables.add(node)
+      }
 
       return
     }
@@ -74,7 +89,9 @@ function inspectTree (root: OperationNode): { tables: Set<TableNode>; opaque: bo
       for (const cte of withNode.expressions) {
         const name = nameOf(cte.name.table)
 
-        if (withNode.recursive) { scope.add(name) }
+        if (withNode.recursive) {
+          scope.add(name)
+        }
 
         visit(cte.expression, scope)
         scope.add(name)
@@ -83,7 +100,9 @@ function inspectTree (root: OperationNode): { tables: Set<TableNode>; opaque: bo
       ctes = scope
     }
 
-    for (const child of children(node)) { visit(child, ctes) }
+    for (const child of children(node)) {
+      visit(child, ctes)
+    }
   }
 
   visit(root, new Set())
@@ -92,7 +111,9 @@ function inspectTree (root: OperationNode): { tables: Set<TableNode>; opaque: bo
 }
 
 function getSource (node: OperationNode): Source | undefined {
-  if (TableNode.is(node)) { return { table: node, nullable: false } }
+  if (TableNode.is(node)) {
+    return { table: node, nullable: false }
+  }
 
   if (AliasNode.is(node) && TableNode.is(node.node) && IdentifierNode.is(node.alias)) {
     return { table: node.node, alias: node.alias.name, nullable: false }
@@ -100,7 +121,9 @@ function getSource (node: OperationNode): Source | undefined {
 }
 
 function matchesQualifier (source: Source, qualifier: TableNode): boolean {
-  if (source.alias) { return !qualifier.table.schema && nameOf(qualifier) === source.alias }
+  if (source.alias) {
+    return !qualifier.table.schema && nameOf(qualifier) === source.alias
+  }
 
   return nameOf(qualifier) === nameOf(source.table) &&
     (!qualifier.table.schema || qualifier.table.schema.name === source.table.table.schema?.name)
@@ -152,7 +175,9 @@ function projectedKeys (query: SelectQueryNode, source: Source, table: TableConf
       : columnName(selection)
 
     // An unknown label or wildcard may overwrite a known output key.
-    if (name === undefined) { return [] }
+    if (name === undefined) {
+      return []
+    }
 
     names.set(name, !names.has(name) && keyReference(expression, source, table.key, sources) === 'key')
   }
@@ -163,16 +188,26 @@ function projectedKeys (query: SelectQueryNode, source: Source, table: TableConf
 function literalIds (node: OperationNode, table: TableConfig): string[] | undefined {
   let values: readonly unknown[] | undefined = undefined
 
-  if (PrimitiveValueListNode.is(node)) { values = node.values } else if (ValueListNode.is(node) && node.values.every(ValueNode.is)) { values = node.values.map(value => value.value) } else { return undefined }
+  if (PrimitiveValueListNode.is(node)) {
+    values = node.values
+  } else if (ValueListNode.is(node) && node.values.every(ValueNode.is)) {
+    values = node.values.map(value => value.value)
+  } else {
+    return undefined
+  }
 
   const ids = new Set<string>()
 
   for (const value of values) {
-    if (value === null) { continue }
+    if (value === null) {
+      continue
+    }
 
     const id = normalizeId(value, table.keyType, table.uuidFormat)
 
-    if (id === undefined) { return undefined }
+    if (id === undefined) {
+      return undefined
+    }
 
     ids.add(id)
   }
@@ -242,12 +277,18 @@ function directPredicate (operator: string, operand: OperationNode, table: Table
   const value = orderedKeyValue(id, keyType)
 
   switch (operator) {
-    case '=': return integerRanges([{ from: value, to: value }])
-    case '>': return keyType !== 'integer' && value === maxUuid ? integerRanges([]) : integerRanges([{ from: value + 1n, to: null }])
-    case '>=': return integerRanges([{ from: value, to: null }])
-    case '<': return keyType !== 'integer' && value === 0n ? integerRanges([]) : integerRanges([{ from: null, to: value - 1n }])
-    case '<=': return integerRanges([{ from: null, to: value }])
-    default: return unknown
+    case '=':
+      return integerRanges([{ from: value, to: value }])
+    case '>':
+      return keyType !== 'integer' && value === maxUuid ? integerRanges([]) : integerRanges([{ from: value + 1n, to: null }])
+    case '>=':
+      return integerRanges([{ from: value, to: null }])
+    case '<':
+      return keyType !== 'integer' && value === 0n ? integerRanges([]) : integerRanges([{ from: null, to: value - 1n }])
+    case '<=':
+      return integerRanges([{ from: null, to: value }])
+    default:
+      return unknown
   }
 }
 
@@ -262,11 +303,15 @@ function infer (
   sources: readonly Source[],
   comparisons: ComparisonRules
 ): Predicate {
-  if (!node) { return all }
+  if (!node) {
+    return all
+  }
 
   const inferChild = (child: OperationNode) => infer(child, table, source, sources, comparisons)
 
-  if (ParensNode.is(node)) { return inferChild(node.node) }
+  if (ParensNode.is(node)) {
+    return inferChild(node.node)
+  }
 
   if (AndNode.is(node) || OrNode.is(node)) {
     const left = inferChild(node.left)
@@ -282,20 +327,32 @@ function infer (
     const leftKey = reference(left)
     const rightKey = reference(right)
 
-    if (leftKey === 'ambiguous' || rightKey === 'ambiguous') { return unknown }
+    if (leftKey === 'ambiguous' || rightKey === 'ambiguous') {
+      return unknown
+    }
 
-    if (ReferenceNode.is(left) && ReferenceNode.is(right) && operator === '=') { return all }
+    if (ReferenceNode.is(left) && ReferenceNode.is(right) && operator === '=') {
+      return all
+    }
 
-    if (leftKey === 'key') { return directPredicate(operator, right, table, comparisons) }
+    if (leftKey === 'key') {
+      return directPredicate(operator, right, table, comparisons)
+    }
 
-    if (rightKey === 'key') { return directPredicate(reversedOperators.get(operator) ?? '', left, table, comparisons) }
+    if (rightKey === 'key') {
+      return directPredicate(reversedOperators.get(operator) ?? '', left, table, comparisons)
+    }
   }
 
   function mentionsKey (value: OperationNode): boolean {
-    if (ReferenceNode.is(value) || ColumnNode.is(value)) { return reference(value) !== 'other' }
+    if (ReferenceNode.is(value) || ColumnNode.is(value)) {
+      return reference(value) !== 'other'
+    }
 
     for (const child of children(value)) {
-      if (mentionsKey(child)) { return true }
+      if (mentionsKey(child)) {
+        return true
+      }
     }
 
     return false
@@ -306,25 +363,34 @@ function infer (
 
 const directJoinTypes = new Set(['InnerJoin', 'LeftJoin', 'RightJoin', 'FullJoin', 'CrossJoin'])
 
-export function analyze (root: OperationNode, configured: readonly TableConfig[], comparisons: ComparisonRules): QueryPlan {
+export function analyzeQuery (query: CompiledQuery, configured: readonly TableConfig[], comparisons: ComparisonRules): QueryPlan {
+  const root = query.query
   const tree = inspectTree(root)
   const select = SelectQueryNode.is(root) ? root : undefined
   const isRead = select || tree.selects > 0 || tree.opaque ||
     'returning' in root || 'output' in root || ('from' in root && root.kind === 'UpdateQueryNode') ||
     root.kind === 'MergeQueryNode' || (root.kind === 'DeleteQueryNode' && 'using' in root)
 
-  if (!isRead) { return { tables: [], unresolved: false } }
+  if (!isRead) {
+    return { tables: [], unresolved: false }
+  }
 
   const tableRules = new Map<TableConfig, TableRules>()
   const add = (table: TableConfig, occurrence: TableRules['occurrences'][number]) => {
     const rule = tableRules.get(table)
 
-    if (rule) { rule.occurrences.push(occurrence) } else { tableRules.set(table, { table, occurrences: [occurrence] }) }
+    if (rule) {
+      rule.occurrences.push(occurrence)
+    } else {
+      tableRules.set(table, { table, occurrences: [occurrence] })
+    }
   }
 
   // A bare name gives no evidence of which schema the session resolved.
   for (const node of tree.tables) {
-    if (node.table.schema) { continue }
+    if (node.table.schema) {
+      continue
+    }
 
     for (const table of configured) {
       if (table.schema !== undefined && table.table === nameOf(node) && !tableRules.has(table)) {
@@ -344,7 +410,9 @@ export function analyze (root: OperationNode, configured: readonly TableConfig[]
     for (const node of tree.tables) {
       const table = tableFor(node, configured)
 
-      if (table && !tableRules.has(table)) { add(table, { columns: [], nullable: false, predicate: unknown }) }
+      if (table && !tableRules.has(table)) {
+        add(table, { columns: [], nullable: false, predicate: unknown })
+      }
     }
 
     return {
@@ -356,10 +424,14 @@ export function analyze (root: OperationNode, configured: readonly TableConfig[]
   for (const [index, join] of joins.entries()) {
     const right = from.length + index
 
-    if (join.joinType === 'LeftJoin' || join.joinType === 'FullJoin') { sources[right].nullable = true }
+    if (join.joinType === 'LeftJoin' || join.joinType === 'FullJoin') {
+      sources[right].nullable = true
+    }
 
     if (join.joinType === 'RightJoin' || join.joinType === 'FullJoin') {
-      for (const source of sources.slice(0, right)) { source.nullable = true }
+      for (const source of sources.slice(0, right)) {
+        source.nullable = true
+      }
     }
   }
 
@@ -368,7 +440,9 @@ export function analyze (root: OperationNode, configured: readonly TableConfig[]
   for (const [index, source] of sources.entries()) {
     const table = tableFor(source.table, configured)
 
-    if (!table) { continue }
+    if (!table) {
+      continue
+    }
 
     let predicate = infer(select.where?.where, table, source, sources, comparisons)
 

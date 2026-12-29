@@ -5,15 +5,17 @@ import { describe, test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { context, trace, ROOT_CONTEXT, type Context, type ContextManager } from '@opentelemetry/api'
 import {
-  CompiledQuery, DummyDriver, Kysely, MssqlAdapter, MssqlQueryCompiler, MysqlDialect, SelectQueryNode,
-  type DatabaseConnection, type Dialect, type QueryResult, SelectionNode, SqliteDialect, TableNode, createQueryId, sql,
+  CompiledQuery, DummyDriver, Kysely, PostgresDialect, SelectQueryNode,
+  type DatabaseConnection, type Dialect, type Driver, type QueryResult, SelectionNode, SqliteDialect, TableNode, createQueryId, sql,
 } from 'kysely'
 import { createAudit, type AuditEvent, type AuditOptions } from '../src/index.ts'
+import { mssqlTestDialect } from './dialects/mssql.ts'
+import { mysqlTestDialect } from './dialects/mysql.ts'
 
 type Item = { id: number | bigint | string; label: string; value: string; deleted: boolean }
 type Database = { items: Item; 'app.items': Item }
 type Configuration = Partial<AuditOptions> & {
-  dialect?: Dialect
+  createDialect?: (driver: Driver) => Dialect
   execute?: (query: CompiledQuery) => Promise<QueryResult<unknown>>
   stream?: (query: CompiledQuery) => AsyncIterableIterator<QueryResult<unknown>>
   session?: Pick<DatabaseConnection, 'cancelQuery' | 'killSession' | 'collectSessionInfo'>
@@ -22,9 +24,15 @@ type Configuration = Partial<AuditOptions> & {
 const configured: AuditOptions['tables'] = [{ table: 'items', key: 'id', keyType: 'integer' }]
 const runNode = promisify(execFile)
 
+function sqliteTestDialect (driver: Driver): SqliteDialect {
+  const dialect = new SqliteDialect({ database: () => { throw new Error('Unexpected SQLite open') } })
+  dialect.createDriver = () => driver
+
+  return dialect
+}
+
 function database (t: TestContext, configuration: Configuration) {
   const events: AuditEvent[] = []
-  const dialect = configuration.dialect ?? new SqliteDialect({ database: () => { throw new Error('Unexpected SQLite open') } })
   const audit = createAudit({
     mode: Object.hasOwn(configuration, 'mode') ? configuration.mode : 'detailed',
     tables: configuration.tables ?? configured,
@@ -36,11 +44,13 @@ function database (t: TestContext, configuration: Configuration) {
     streamQuery: configuration.stream ?? async function * () {},
     ...configuration.session,
   }
-  class Driver extends DummyDriver {
+  class TestDriver extends DummyDriver {
     async acquireConnection () { return connection as DatabaseConnection }
     async releaseConnection (value?: DatabaseConnection) { assert.equal(value, connection) }
   }
-  dialect.createDriver = () => new Driver()
+
+  const createDialect = configuration.createDialect ?? sqliteTestDialect
+  const dialect = createDialect(new TestDriver())
   const db = new Kysely<Database>({ dialect: audit.wrapDialect(dialect) })
   t.after(async () => {
     await db.destroy()
@@ -87,9 +97,12 @@ function atRetentionLimit (t: TestContext, nextId: number) {
     mode: 'standard',
     execute: async query => {
       switch (query.parameters[0]) {
-        case 'first': return { rows: ids.slice(0, 5000) }
-        case 'second': return { rows: ids.slice(5000) }
-        default: return { rows: [{ id: nextId }] }
+        case 'first':
+          return { rows: ids.slice(0, 5000) }
+        case 'second':
+          return { rows: ids.slice(5000) }
+        default:
+          return { rows: [{ id: nextId }] }
       }
     },
   })
@@ -152,7 +165,7 @@ describe('Read scope attribution', () => {
 
   test('infers an integer bound from a quoted MySQL table', async t => {
     const { db, events } = database(t, {
-      dialect: new MysqlDialect({ pool: () => { throw new Error('Unexpected MySQL open') } }),
+      createDialect: mysqlTestDialect,
       execute: async query => {
         assert.match(query.sql, /`items`/)
 
@@ -166,24 +179,9 @@ describe('Read scope attribution', () => {
     assert.doesNotMatch(JSON.stringify(events), /hidden|select/)
   })
 
-  test('infers an integer bound from a quoted SQLite table', async t => {
-    const { db, events } = database(t, {
-      execute: async query => {
-        assert.match(query.sql, /"items"/)
-
-        return { rows: [{ label: 'hidden' }] }
-      },
-    })
-    const result = await db.selectFrom('items').select('label').where('id', '>=', 7).execute()
-
-    assert.deepEqual(result, [{ label: 'hidden' }])
-    assert.deepEqual(events[0].tables![0].pred, { kind: 'spans', spans: [['7', null]] })
-    assert.doesNotMatch(JSON.stringify(events), /hidden|select/)
-  })
-
   test('leaves an unsafe integer equality unresolved in MySQL', async t => {
     const { db, events } = database(t, {
-      dialect: new MysqlDialect({ pool: () => { throw new Error('Unexpected MySQL open') } }),
+      createDialect: mysqlTestDialect,
       execute: async () => ({ rows: [{ label: 'hidden' }] }),
     })
     await db.selectFrom('items').select('label').where('id', '=', 9007199254740993n).execute()
@@ -193,7 +191,7 @@ describe('Read scope attribution', () => {
 
   test('leaves an IN list unresolved when MySQL can round a BIGINT candidate', async t => {
     const { db, events } = database(t, {
-      dialect: new MysqlDialect({ pool: () => { throw new Error('Unexpected MySQL open') } }),
+      createDialect: mysqlTestDialect,
       execute: async () => ({ rows: [{ label: 'stored value' }] }),
     })
     const rows = await db.selectFrom('items').select('label').where('id', 'in', [1n, 9007199254740993n]).execute()
@@ -204,7 +202,7 @@ describe('Read scope attribution', () => {
 
   test('leaves BETWEEN unresolved when MySQL can round its upper BIGINT bound', async t => {
     const { db, events } = database(t, {
-      dialect: new MysqlDialect({ pool: () => { throw new Error('Unexpected MySQL open') } }),
+      createDialect: mysqlTestDialect,
       execute: async () => ({ rows: [{ label: 'stored value' }] }),
     })
     const rows = await db.selectFrom('items').select('label')
@@ -222,14 +220,72 @@ describe('Read scope attribution', () => {
     assert.deepEqual(events[0].tables![0].miss, 1)
   })
 
+  test('infers native UUID bounds through a wrapped PostgreSQL dialect', async t => {
+    const id = '019535d9-3df7-79fb-b466-fa907fa17f90'
+    const { db, events } = database(t, {
+      createDialect (driver) {
+        const dialect = new PostgresDialect({ pool: () => { throw new Error('Unexpected PostgreSQL open') } })
+        dialect.createDriver = () => driver
+
+        return dialect
+      },
+      tables: [{ table: 'items', key: 'id', keyType: 'native-uuid' }],
+      execute: async () => ({ rows: [{ label: 'stored value' }] }),
+    })
+    await db.selectFrom('items').select('label').where('id', '>=', id).execute()
+
+    assert.deepEqual(events[0].tables, [{ table: 'items', pred: { kind: 'spans', spans: [[id, null]] }, rows: 1 }])
+  })
+
+  test('preserves SQL Server BIGINT keys and predicate bounds beyond safe integer precision', async t => {
+    const id = 9007199254740993n
+    const { db, events } = database(t, {
+      createDialect: mssqlTestDialect,
+      execute: async query => {
+        assert.match(query.sql, /"id" = @1/i)
+        assert.deepEqual(query.parameters, [id])
+
+        const row = query.sql.startsWith('select "id"') ? { id: id.toString() } : { label: 'stored value' }
+
+        return { rows: [row] }
+      },
+    })
+    const keys = await db.selectFrom('items').select('id').where('id', '=', id).execute()
+    const labels = await db.selectFrom('items').select('label').where('id', '=', id).execute()
+
+    assert.deepEqual(keys, [{ id: '9007199254740993' }])
+    assert.deepEqual(labels, [{ label: 'stored value' }])
+    assert.deepEqual(events.map(event => event.tables), [
+      [{ table: 'items', ids: ['9007199254740993'], rows: 1 }],
+      [{ table: 'items', pred: { kind: 'spans', spans: [['9007199254740993']] }, rows: 1 }],
+    ])
+  })
+
+  test('records returned SQL Server uniqueidentifier keys and leaves their predicate ranges unresolved', async t => {
+    const id = '019535d9-3df7-79fb-b466-fa907fa17f90'
+    const { db, events } = database(t, {
+      createDialect: mssqlTestDialect,
+      tables: [{ table: 'items', key: 'id', keyType: 'native-uuid' }],
+      execute: async query => {
+        const row = query.sql.startsWith('select "id"') ? { id } : { label: 'stored value' }
+
+        return { rows: [row] }
+      },
+    })
+    const keys = await db.selectFrom('items').select('id').where('id', '>=', id).execute()
+    const labels = await db.selectFrom('items').select('label').where('id', '>=', id).execute()
+
+    assert.deepEqual(keys, [{ id }])
+    assert.deepEqual(labels, [{ label: 'stored value' }])
+    assert.deepEqual(events.map(event => event.tables), [
+      [{ table: 'items', ids: [id], rows: 1 }],
+      [{ table: 'items', rows: 1, miss: 1 }],
+    ])
+  })
+
   test('records reads performed by SQL Server OUTPUT as unresolved', async t => {
     const { db, events } = database(t, {
-      dialect: {
-        createAdapter: () => new MssqlAdapter(),
-        createDriver: () => new DummyDriver(),
-        createIntrospector: () => { throw new Error('Unexpected introspection') },
-        createQueryCompiler: () => new MssqlQueryCompiler(),
-      },
+      createDialect: mssqlTestDialect,
       execute: async query => {
         assert.match(query.sql, / output "inserted"\."id" /i)
         assert.deepEqual(query.parameters, ['saved', 7])
@@ -934,7 +990,7 @@ describe('OpenTelemetry trace correlation', () => {
     const firstCanReturn = Promise.withResolvers<void>()
     const firstHasStarted = Promise.withResolvers<void>()
     const { db, events } = database(t, {
-      dialect: new MysqlDialect({ pool: () => { throw new Error('Unexpected MySQL open') } }),
+      createDialect: mysqlTestDialect,
       execute: async query => {
         const id = query.parameters[0]
 

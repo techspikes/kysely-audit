@@ -17,7 +17,9 @@ function wrapDriver (driver: Driver, observe: Observe): Driver {
   function wrapConnection (connection: DatabaseConnection): DatabaseConnection {
     const existing = wrapped.get(connection)
 
-    if (existing) { return existing }
+    if (existing) {
+      return existing
+    }
 
     const wrapper: DatabaseConnection = {
       cancelQuery: connection.cancelQuery?.bind(connection),

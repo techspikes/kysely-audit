@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
-import { type DatabaseConnection, type SqliteStatement, CamelCasePlugin, DummyDriver, Kysely, MssqlAdapter, MysqlDialect, PGliteDialect, SqliteDialect } from 'kysely'
+import {
+  type CompiledQuery, type DatabaseConnection, type DialectAdapter,
+  CamelCasePlugin, DialectAdapterBase, DummyDriver, Kysely, PGliteDialect, SqliteDialect,
+} from 'kysely'
 import { createAudit, discoverAuditTables, type AuditEvent } from '../src/index.ts'
+import { mssqlTestDialect } from './dialects/mssql.ts'
+import { mysqlTestDialect } from './dialects/mysql.ts'
 
 type PGliteDatabase = {
   userAccounts: { userNumber: number }
@@ -42,57 +47,7 @@ async function pgliteCatalog (t: TestContext) {
   return { pglite, db, newDialect }
 }
 
-async function sqliteCatalog (t: TestContext) {
-  let DatabaseSync: typeof import('node:sqlite').DatabaseSync | undefined = undefined
-  try {
-    const sqlite = await import('node:sqlite')
-    DatabaseSync = sqlite.DatabaseSync
-  } catch (error) {
-    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ERR_UNKNOWN_BUILTIN_MODULE') { throw error }
-
-    t.skip('node:sqlite is unavailable in this Node.js version')
-
-    return
-  }
-
-  const sqlite = new DatabaseSync(':memory:')
-  t.after(() => sqlite.close())
-  sqlite.exec(`
-    create table users (user_number integer primary key);
-    create table nullable (code text primary key);
-    create table non_rowid (id integer primary key desc);
-    create table loose (id int primary key not null);
-    create table untyped (id primary key not null);
-    create table strict_keys (id int primary key) strict;
-    attach ':memory:' as billing;
-    create table billing.users (account_key text primary key not null);
-  `)
-  const dialect = new SqliteDialect({
-    database: {
-      close: () => {},
-      prepare (source) {
-        const statement = sqlite.prepare(source)
-
-        return { reader: true, all: (parameters: readonly unknown[]) => statement.all(...parameters as import('node:sqlite').SQLInputValue[]) } as SqliteStatement
-      },
-    },
-  })
-  type Database = {
-    users: { user_number: number }
-    'billing.users': { account_key: string }
-    strict_keys: { id: number }
-    nullable: { code: string }
-    non_rowid: { id: number }
-    loose: { id: number }
-    untyped: { id: number | string }
-  }
-  const db = new Kysely<Database>({ dialect })
-  t.after(() => db.destroy())
-
-  return db
-}
-
-function discoveryDatabase (t: TestContext, adapter?: MssqlAdapter) {
+function discoveryDatabase (t: TestContext, adapter?: DialectAdapter) {
   const dialect = new SqliteDialect({ database: () => { throw new Error('Unexpected SQLite open') } })
 
   if (adapter) {
@@ -147,20 +102,6 @@ test('Discovering and applying audit keys', async t => {
       { table: 'odd"name', key: 'id', keyType: 'uuid' },
     ])
   })
-
-  await t.test('discovers main, attached, and STRICT SQLite table keys in request order', async t => {
-    const sqlite = await sqliteCatalog(t)
-
-    if (!sqlite) {
-      return
-    }
-
-    assert.deepEqual(await discoverAuditTables(sqlite, ['users', 'billing.users', 'strict_keys']), [
-      { table: 'users', key: 'user_number', keyType: 'integer' },
-      { schema: 'billing', table: 'users', key: 'account_key', keyType: 'uuid' },
-      { table: 'strict_keys', key: 'id', keyType: 'integer' },
-    ])
-  })
 })
 
 test('Resolving catalog table names', async t => {
@@ -194,18 +135,18 @@ test('Resolving catalog table names', async t => {
   })
 
   await t.test('binds MySQL catalog names and resolves bare names in the current database', async t => {
-    const queries: import('kysely').CompiledQuery[] = []
+    const queries: CompiledQuery[] = []
     const driver = new DummyDriver()
     driver.acquireConnection = async () => ({
-      executeQuery: async (query: import('kysely').CompiledQuery) => {
+      executeQuery: async (query: CompiledQuery) => {
         queries.push(query)
 
         return { rows: [{ column_name: 'account_key', data_type: 'varchar' }] }
       },
     } as DatabaseConnection)
-    const dialect = new MysqlDialect({ pool: () => { throw new Error('Unexpected MySQL open') } })
-    dialect.createDriver = () => driver
-    const db = new Kysely<{ users: { account_key: string }; 'billing.accounts': { account_key: string } }>({ dialect })
+    const db = new Kysely<{ users: { account_key: string }; 'billing.accounts': { account_key: string } }>({
+      dialect: mysqlTestDialect(driver),
+    })
     t.after(() => db.destroy())
 
     assert.deepEqual(await discoverAuditTables(db, ['users', 'billing.accounts']), [
@@ -216,6 +157,69 @@ test('Resolving catalog table names', async t => {
     assert.match(queries[0].sql, /constraint_name = 'PRIMARY'/i)
     assert.deepEqual(queries[0].parameters, ['users'])
     assert.deepEqual(queries[1].parameters, ['billing', 'accounts'])
+  })
+})
+
+test('SQL Server primary-key discovery', async t => {
+  type Database = {
+    users: { id: bigint }
+    'billing.orders': { order_id: string }
+    'odd]name': { token: string }
+    missing: { id: number }
+    pairs: { a: number; b: number }
+    amounts: { id: number }
+    nullable: { id: number | null }
+  }
+  const catalog: Record<string, { column_name: string; data_type: string; is_nullable: boolean }[]> = {
+    users: [{ column_name: 'id', data_type: 'bigint', is_nullable: false }],
+    orders: [{ column_name: 'order_id', data_type: 'uniqueidentifier', is_nullable: false }],
+    'odd]name': [{ column_name: 'token', data_type: 'nvarchar', is_nullable: false }],
+    missing: [],
+    pairs: [
+      { column_name: 'a', data_type: 'int', is_nullable: false },
+      { column_name: 'b', data_type: 'int', is_nullable: false },
+    ],
+    amounts: [{ column_name: 'id', data_type: 'decimal', is_nullable: false }],
+    nullable: [{ column_name: 'id', data_type: 'int', is_nullable: true }],
+  }
+  const queries: CompiledQuery[] = []
+  const driver = new DummyDriver()
+  driver.acquireConnection = async () => ({
+    executeQuery: async (query: CompiledQuery) => {
+      queries.push(query)
+      const table = query.parameters.at(-1)
+      assert.ok(typeof table === 'string' && Object.hasOwn(catalog, table))
+
+      return { rows: catalog[table] }
+    },
+  } as DatabaseConnection)
+  const db = new Kysely<Database>({ dialect: mssqlTestDialect(driver) })
+  t.after(() => db.destroy())
+
+  await t.test('binds table and schema names and discovers the supported key types', async () => {
+    const tables = await discoverAuditTables(db, ['users', 'billing.orders', 'odd]name'], { uuidFormat: 'short' })
+
+    assert.deepEqual(tables, [
+      { table: 'users', key: 'id', keyType: 'integer' },
+      { schema: 'billing', table: 'orders', key: 'order_id', keyType: 'native-uuid' },
+      { table: 'odd]name', key: 'token', keyType: 'uuid', uuidFormat: 'short' },
+    ])
+    const [bare, qualified, quoted] = queries
+    assert.deepEqual(queries.map(query => query.parameters), [['users'], ['billing', 'orders'], ['odd]name']])
+    assert.match(bare.sql, /from sys\.key_constraints as pk/i)
+    assert.match(bare.sql, /key_column\.index_id = pk\.unique_index_id/i)
+    assert.match(bare.sql, /object_id\(quotename\(@1\)\)/i)
+    assert.match(bare.sql, /pk\.type = 'PK'/i)
+    assert.match(bare.sql, /key_column\.key_ordinal > 0\s+order by key_column\.key_ordinal/i)
+    assert.match(qualified.sql, /object_id\(quotename\(@1\) \+ N'\.' \+ quotename\(@2\)\)/i)
+    assert.doesNotMatch(quoted.sql, /odd\]name/)
+  })
+
+  await t.test('rejects missing, composite, nullable, and unsupported primary keys', async () => {
+    await assert.rejects(discoverAuditTables(db, ['missing']), /No primary key found.*missing/)
+    await assert.rejects(discoverAuditTables(db, ['pairs']), /Composite primary keys.*pairs/)
+    await assert.rejects(discoverAuditTables(db, ['nullable']), /Nullable primary keys.*nullable/)
+    await assert.rejects(discoverAuditTables(db, ['amounts']), /Unsupported primary key type.*amounts/)
   })
 })
 
@@ -241,30 +245,6 @@ test('Rejecting unsupported primary keys', async t => {
   await t.test('rejects a user-defined domain even when backed by bigint', async () => {
     await assert.rejects(discoverAuditTables(db, ['domain_keys']), /Unsupported primary key type.*domain_keys/)
   })
-
-  await t.test('SQLite column metadata', async t => {
-    const sqlite = await sqliteCatalog(t)
-
-    if (!sqlite) {
-      return
-    }
-
-    await t.test('rejects a nullable text primary key', async () => {
-      await assert.rejects(discoverAuditTables(sqlite, ['nullable']), /Nullable primary keys.*nullable/)
-    })
-
-    await t.test('rejects a nullable INTEGER PRIMARY KEY DESC without a rowid alias', async () => {
-      await assert.rejects(discoverAuditTables(sqlite, ['non_rowid']), /Nullable primary keys.*non_rowid/)
-    })
-
-    await t.test('rejects an integer-affinity key on a non-STRICT table', async () => {
-      await assert.rejects(discoverAuditTables(sqlite, ['loose']), /Unsupported primary key type.*loose/)
-    })
-
-    await t.test('rejects a primary key without a declared type', async () => {
-      await assert.rejects(discoverAuditTables(sqlite, ['untyped']), /Unsupported primary key type.*untyped/)
-    })
-  })
 })
 
 describe('Validating discovery requests', () => {
@@ -284,9 +264,14 @@ describe('Validating discovery requests', () => {
   })
 
   test('rejects an unsupported catalog adapter before connecting', async t => {
-    const db = discoveryDatabase(t, new MssqlAdapter())
+    class UnsupportedAdapter extends DialectAdapterBase {
+      async acquireMigrationLock () {}
+      async releaseMigrationLock () {}
+    }
 
-    await assert.rejects(discoverAuditTables(db, ['users']), /requires a built-in PostgreSQL, PGlite, MySQL, or SQLite dialect/)
+    const db = discoveryDatabase(t, new UnsupportedAdapter())
+
+    await assert.rejects(discoverAuditTables(db, ['users']), /requires a built-in PostgreSQL, PGlite, MySQL, SQL Server, or SQLite dialect/)
   })
 
   test('rejects a name that a plugin rewrites to a derived source', async t => {

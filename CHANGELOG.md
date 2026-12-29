@@ -7,6 +7,10 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Support SQL Server primary-key discovery with `discoverAuditTables()` and document SQL Server auditing through `wrapDialect()`.
+
 ## [1.0.1] - 2026-12-13
 
 ### Changed

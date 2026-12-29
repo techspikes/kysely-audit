@@ -7,6 +7,7 @@ import { Kysely, PGliteDialect } from 'kysely'
 import { createAudit, type Audit, type AuditEvent } from '../../src/index.ts'
 
 const modes = ['unwrapped', 'standard', 'detailed'] as const
+
 type Item = { id: number; label: string }
 type Database = { items: Item }
 type Query = { executeTakeFirstOrThrow: () => Promise<Item> }
@@ -19,6 +20,7 @@ type Fixture = {
   logBytes: number
   samples: Awaited<ReturnType<typeof measure>>[]
 }
+
 const warmupQueries = 100
 const queriesPerRound = 500
 const rounds = 3
@@ -139,11 +141,14 @@ test('direct Kysely primary-key audit benchmark', async t => {
   const standard = fixtures.find(fixture => fixture.mode === 'standard')
   const flushStart = performance.now()
   assert.ok(standard?.audit)
+
   await standard.audit.close()
+
   const flushMs = performance.now() - flushStart
   assert.deepEqual(auditErrors, [])
 
   const baseline = median(fixtures[0].samples.map(sample => sample.queriesPerSecond))
+
   t.diagnostic(`Node.js ${process.version}, ${type()} ${release()} ${arch()}, ${cpus()[0]?.model ?? 'unknown CPU'}`)
   t.diagnostic(`${warmupQueries} warmup queries per configuration, ${rounds} rounds of ${queriesPerRound} measured queries`)
   t.diagnostic(`Audit log size includes all ${warmupQueries + rounds * queriesPerRound} queries and the standard mode's final flush.`)
@@ -155,6 +160,7 @@ test('direct Kysely primary-key audit benchmark', async t => {
     const p50 = median(samples.map(sample => sample.p50Ms))
     const p99 = median(samples.map(sample => sample.p99Ms))
     const relative = rate / baseline * 100
+
     t.diagnostic(`| ${mode} | ${rate.toFixed(0)} | ${p50.toFixed(3)} | ${p99.toFixed(3)} | ${relative.toFixed(1)}% | ${logBytes} |`)
   }
 
