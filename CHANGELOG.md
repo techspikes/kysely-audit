@@ -7,6 +7,16 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-30
+
+### Changed
+
+- Consolidate database setup guidance in the README and link to Kysely's dialect setup documentation.
+
+### Security
+
+- Update the transitive development dependency `minimatch` to address [CVE-2026-162207](https://github.com/advisories/GHSA-p9q2-3w37-w9wr).
+
 ## [1.1.0] - 2026-12-30
 
 ### Added
