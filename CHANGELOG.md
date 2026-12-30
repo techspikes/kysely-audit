@@ -7,9 +7,15 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-30
+
 ### Added
 
 - Support SQL Server primary-key discovery with `discoverAuditTables()` and document SQL Server auditing through `wrapDialect()`.
+
+### Changed
+
+- Clarify UUID key configuration and add captions that identify the audit log fields described by each table in the README.
 
 ## [1.0.1] - 2026-12-13
 

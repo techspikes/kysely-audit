@@ -14,10 +14,10 @@ Agile teams can also use kysely-audit as a quality gate to catch and fix unaudit
 
 | Plugin version | Node.js version | Kysely version |
 | -------------- | --------------- | -------------- |
-| `1.0.0`–`1.0.1` | `24.22.3+` in 24.x or `26.13.1+` in 26.x | `>=0.29.8 <0.30.0` |
+| `1.0.0`–`1.1.0` | `24.22.3+` in 24.x or `26.13.1+` in 26.x | `>=0.29.8 <0.30.0` |
 
 The documented API and audit log format follow Semantic Versioning.
-Audit logging is integration-tested with in-memory PGlite and SQLite. SQL Server tests use Kysely's SQL Server query compiler and a test driver.
+Audit logging is integration-tested with in-memory PGlite and SQLite.
 
 ## Benchmark
 
@@ -93,7 +93,14 @@ try {
 
 Choose one unique, non-null key column per table. Use the table, schema, and column names that appear in the compiled Kysely queries. If a table needs a schema qualifier, use it in both the audit configuration and the queries. When a query uses an unqualified name that matches a schema-qualified audit entry, the audit records the range for that candidate as unresolved. Set `exactStringEquality: true` to infer string keys from `WHERE` predicates only when the database collation uses the same string equality as JavaScript.
 
-Use `keyType: 'native-uuid'` for PostgreSQL and PGlite `uuid` columns and SQL Server `uniqueidentifier` columns. Use `keyType: 'uuid'` for UUIDs stored as text, including UUIDv7. Text UUID keys accept the following formats.
+Choose `keyType` based on how the UUID is stored.
+
+| Database column | `keyType` |
+| --- | --- |
+| PostgreSQL or PGlite `uuid`, or SQL Server `uniqueidentifier` | `'native-uuid'` |
+| Text column, such as `text` or `varchar`, containing UUIDs | `'uuid'` |
+
+For example, a UUIDv7 in a PostgreSQL `uuid` column uses `'native-uuid'`. The same UUIDv7 stored in a `text` column uses `'uuid'`. For text columns, set `uuidFormat` to match the stored representation.
 
 | `uuidFormat` | Stored format |
 | --- | --- |
@@ -240,6 +247,8 @@ are formatted for readability. The built-in writer emits one line per event.
 }
 ```
 
+**Top-level event fields**
+
 | Event field | Meaning |
 | --- | --- |
 | `at` | Start of the UTC window. |
@@ -247,6 +256,8 @@ are formatted for readability. The built-in writer emits one line per event.
 | `tables` | One entry per monitored table observed in the window. |
 | `opaque` | Number of executions for which the audit could not fully identify the tables. |
 | `fails` | Number of failed opaque executions. |
+
+**Fields in each entry of the event’s `tables` array**
 
 | Table field | Meaning |
 | --- | --- |
@@ -259,7 +270,8 @@ are formatted for readability. The built-in writer emits one line per event.
 | `fails` | Failed executions involving this table. |
 | `overflow` | The limit of 10,000 retained IDs and predicate entries for this table and window was exceeded. |
 
-The `pred` field describes what the query conditions imply about candidate IDs.
+When present, `tables[].pred` describes what the query conditions imply about
+candidate IDs.
 
 | `pred.kind` | Meaning |
 | --- | --- |
