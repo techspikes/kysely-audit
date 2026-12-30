@@ -41,7 +41,7 @@ Run `npm run benchmark` to measure the same workload in your environment.
 
 ## Setup
 
-Wrap the `Dialect` when creating your Kysely instance. This example uses an in-memory PGlite database.
+Pass your database's Kysely dialect to `audit.wrapDialect()` when creating your Kysely instance. This example uses an in-memory PGlite database. [Kysely dialect setup](https://kysely.dev/docs/getting-started#dialects)
 
 ```sh
 npm install @techspikes/kysely-audit 'kysely@>=0.29.8 <0.30.0' @electric-sql/pglite
@@ -120,27 +120,6 @@ const tables = [
 ```
 
 Omit `mode` to use `standard`, which reduces log volume by aggregating observations in 15-minute windows. Set `mode: 'detailed'` to record individual executions and stream chunks. The named modes make the output behavior explicit in configuration and control whether events include per-execution metadata.
-
-### SQL Server
-
-Install `tedious` and `tarn` for Kysely's `MssqlDialect`. Pass your connection and pool settings as `mssqlConfig` and use the same schema qualification in your queries and audit configuration. [Kysely's SQL Server setup](https://kysely.dev/docs/getting-started)
-
-```ts
-import { Kysely, MssqlDialect } from 'kysely'
-import { createAudit } from '@techspikes/kysely-audit'
-
-interface Database {
-  'dbo.accounts': { id: string; name: string }
-}
-
-const audit = createAudit({
-  tables: [{ schema: 'dbo', table: 'accounts', key: 'id', keyType: 'native-uuid' }],
-})
-
-const db = new Kysely<Database>({
-  dialect: audit.wrapDialect(new MssqlDialect(mssqlConfig)),
-})
-```
 
 ### Customize structured logging with Pino
 
